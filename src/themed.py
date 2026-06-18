@@ -30,8 +30,8 @@ def save_state():
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     with open(STATE_FILE, "w") as f:
         json.dump(state, f, indent=4)
-    # Signal waybar (SIGRTMIN+8 -> 42)
-    subprocess.run(["pkill", "-RTMIN+8", "waybar"], stderr=subprocess.DEVNULL)
+    # Signal waybar (SIGRTMIN+9 -> 43)
+    subprocess.run(["pkill", "-RTMIN+9", "waybar"], stderr=subprocess.DEVNULL)
 
 def load_state():
     global state

@@ -4,7 +4,12 @@ set -euo pipefail
 SOCKET_FILE="${XDG_CACHE_HOME:-$HOME/.cache}/themed/daemon.sock"
 
 send_cmd() {
-    printf "%s\n" "$1" | nc -U "$SOCKET_FILE" 2>/dev/null || echo '{"status":"daemon_offline"}'
+    if [[ ! -S "$SOCKET_FILE" ]]; then
+        echo '{"status":"daemon_offline"}'
+        return
+    fi
+
+    printf "%s" "$1" | socat - UNIX-CONNECT:"$SOCKET_FILE" 2>/dev/null || echo '{"status":"daemon_offline"}'
 }
 
 case "${1:-}" in
