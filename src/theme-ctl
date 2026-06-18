@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SOCKET_FILE="${XDG_CACHE_HOME:-$HOME/.cache}/themed/daemon.sock"
+
+send_cmd() {
+    echo "$1" | nc -U "$SOCKET_FILE" 2>/dev/null || echo '{"status":"daemon_offline"}'
+}
+
+case "${1:-}" in
+    toggle)
+        send_cmd '{"action": "toggle"}'
+        ;;
+    set)
+        send_cmd "{\"action\": \"set_mode\", \"value\": \"$2\"}"
+        ;;
+    manual)
+        send_cmd "{\"action\": \"set_manual\", \"light\": \"$2\", \"dark\": \"$3\"}"
+        ;;
+    *)
+        echo "Usage: theme-ctl {toggle|set <mode>|manual <HH:MM> <HH:MM>}"
+        exit 1
+        ;;
+esac
