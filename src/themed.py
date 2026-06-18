@@ -7,6 +7,8 @@ import socket
 import datetime
 import subprocess
 import urllib.request
+import threading
+import select
 from pathlib import Path
 
 CACHE_DIR = Path(os.path.expanduser("~/.cache/themed"))
@@ -18,8 +20,8 @@ SOCKET_FILE = CACHE_DIR / "daemon.sock"
 state = {
     "mode": "auto",       # light, dark, auto, manual
     "current": "dark",    # light, dark
-    "manual_light": "07:00",
-    "manual_dark": "21:00",
+    "manual_light": "06:30",
+    "manual_dark": "19:30",
     "sunset": "19:00",
     "sunrise": "06:00"
 }
@@ -54,7 +56,8 @@ def set_theme(theme):
         run_hooks(theme)
         save_state()
 
-def update_auto_times():
+def _fetch_api_worker():
+    """Фоновий потік для запиту погоди, щоб не блокувати IPC-сокет"""
     # Hardcoded to Kyiv. Change coordinates dynamically if needed.
     url = "https://api.open-meteo.com/v1/forecast?latitude=50.45&longitude=30.52&daily=sunrise,sunset&timezone=auto&forecast_days=1"
     try:
@@ -63,28 +66,41 @@ def update_auto_times():
             # Extract time string "HH:MM"
             state["sunrise"] = data["daily"]["sunrise"][0].split("T")[1]
             state["sunset"] = data["daily"]["sunset"][0].split("T")[1]
+            # Після успішного оновлення часу перераховуємо політику
+            evaluate_policy()
+            save_state()
     except Exception:
         pass # Fallback to existing cache if offline
 
+def update_auto_times():
+    # Запускаємо запит асинхронно в окремому потоці
+    threading.Thread(target=_fetch_api_worker, daemon=True).start()
+
 def evaluate_policy():
-    now_str = datetime.datetime.now().strftime("%H:%M")
+    now_dt = datetime.datetime.now().time()
     
     if state["mode"] == "light":
         set_theme("light")
     elif state["mode"] == "dark":
         set_theme("dark")
     elif state["mode"] == "manual":
-        if state["manual_light"] <= now_str < state["manual_dark"]:
+        t_light = datetime.datetime.strptime(state["manual_light"], "%H:%M").time()
+        t_dark = datetime.datetime.strptime(state["manual_dark"], "%H:%M").time()
+
+        if t_light <= now_dt < t_dark:
             set_theme("light")
         else:
             set_theme("dark")
     elif state["mode"] == "auto":
-        # Parse sunset and subtract 1 hour
-        sunset_dt = datetime.datetime.strptime(state["sunset"], "%H:%M")
-        dark_trigger_dt = sunset_dt - datetime.timedelta(hours=1)
-        dark_trigger = dark_trigger_dt.strftime("%H:%M")
+        t_sunrise = datetime.datetime.strptime(state["sunrise"], "%H:%M").time()
+        t_sunset = datetime.datetime.strptime(state["sunset"], "%H:%M").time()
+
+        # Обчислюємо триггер темряви (захід сонця мінус 1 година) з урахуванням переходу через північ
+        sunset_today = datetime.datetime.combine(datetime.date.today(), t_sunset)
+        dark_trigger_dt = sunset_today - datetime.timedelta(hours=1)
+        t_dark_trigger = dark_trigger_dt.time()
         
-        if state["sunrise"] <= now_str < dark_trigger:
+        if t_sunrise <= now_dt < t_dark_trigger:
             set_theme("light")
         else:
             set_theme("dark")
@@ -114,32 +130,40 @@ def server_loop():
     server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     server.bind(str(SOCKET_FILE))
     server.listen(5)
-    server.setblocking(False)
+    # server.setblocking(False)
     
     last_tick = 0
     last_api_fetch = 0
-    
-    while True:
-        now = time.time()
-        # Evaluate rules every 30 seconds
-        if now - last_tick > 30:
-            evaluate_policy()
-            last_tick = now
-        
-        # Fetch sunset daily
-        if now - last_api_fetch > 86400 or state["mode"] == "auto" and last_api_fetch == 0:
-            update_auto_times()
-            last_api_fetch = now
+
+    try:
+        while True:
+            now = time.time()
+
+            # Щолічильні 30 секунд перевіряємо політику тем
+            if now - last_tick > 30:
+                evaluate_policy()
+                last_tick = now
             
-        try:
-            conn, _ = server.accept()
-            msg = conn.recv(1024).decode()
-            if msg:
-                response = handle_ipc(msg)
-                conn.sendall(response.encode())
-            conn.close()
-        except BlockingIOError:
-            time.sleep(0.5)
+            # Запит до API раз на добу (або при першому запуску auto)
+            if now - last_api_fetch > 86400 or state["mode"] == "auto" and last_api_fetch == 0:
+                update_auto_times()
+                last_api_fetch = now
+
+            readable, _, _ = select.select([server], [], [], 1.0)
+
+            if server in readable:
+                conn, _ = server.accept()
+                try:
+                    msg = conn.recv(1024).decode()
+                    if msg:
+                        response = handle_ipc(msg)
+                        conn.sendall(response.encode())
+                finally:
+                    conn.close()
+
+    finally:
+        if SOCKET_FILE.exists():
+            SOCKET_FILE.unlink()
 
 if __name__ == "__main__":
     load_state()
@@ -148,5 +172,4 @@ if __name__ == "__main__":
     try:
         server_loop()
     except KeyboardInterrupt:
-        if SOCKET_FILE.exists():
-            SOCKET_FILE.unlink()
+        sys.exit(0)

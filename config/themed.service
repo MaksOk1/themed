@@ -5,9 +5,9 @@ PartOf=graphical-session.target
 
 [Service]
 Type=simple
-ExecStart=/home/maksok/.local/bin/themed
+ExecStart=%h/.local/bin/themed
 Restart=always
-RestartSec=2
+RestartSec=5
 
 [Install]
 WantedBy=graphical-session.target

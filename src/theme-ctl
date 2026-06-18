@@ -4,7 +4,7 @@ set -euo pipefail
 SOCKET_FILE="${XDG_CACHE_HOME:-$HOME/.cache}/themed/daemon.sock"
 
 send_cmd() {
-    echo "$1" | nc -U "$SOCKET_FILE" 2>/dev/null || echo '{"status":"daemon_offline"}'
+    printf "%s\n" "$1" | nc -U "$SOCKET_FILE" 2>/dev/null || echo '{"status":"daemon_offline"}'
 }
 
 case "${1:-}" in
@@ -12,10 +12,21 @@ case "${1:-}" in
         send_cmd '{"action": "toggle"}'
         ;;
     set)
-        send_cmd "{\"action\": \"set_mode\", \"value\": \"$2\"}"
+        MODE="${2:-}"
+        if [[ -z "$MODE" ]]; then
+            echo "Error: Missing mode (light/dark/auto)" >&2
+            exit 1
+        fi
+        send_cmd "{\"action\": \"set_mode\", \"value\": \"$MODE\"}"
         ;;
     manual)
-        send_cmd "{\"action\": \"set_manual\", \"light\": \"$2\", \"dark\": \"$3\"}"
+        LIGHT="${2:-}"
+        DARK="${3:-}"
+        if [[ -z "$LIGHT" || -z "$DARK" ]]; then
+            echo "Error: Missing light or dark time arguments" >&2
+            exit 1
+        fi
+        send_cmd "{\"action\": \"set_manual\", \"light\": \"$LIGHT\", \"dark\": \"$DARK\"}"
         ;;
     *)
         echo "Usage: theme-ctl {toggle|set <mode>|manual <HH:MM> <HH:MM>}"
